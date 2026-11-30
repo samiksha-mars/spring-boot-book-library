@@ -34,64 +34,52 @@ public class BookService {
         } else {
             probe.setAvailable(available);
         }
-        return repository.findAll(Example.of(probe, matcher)).stream().map(this::toResponse).toList();
+        return repository.findAll(Example.of(probe, matcher)).stream().map(BookResponse::from).toList();
     }
 
     @Transactional(readOnly = true)
     public BookResponse findById(Long id) {
-        return toResponse(repository.findById(id).orElseThrow());
+        return BookResponse.from(findBook(id));
     }
 
     @Transactional
     public BookResponse create(BookRequest request) {
-        String isbn = normalizeIsbn(request.isbn());
-        if (isbn != null && repository.existsByIsbn(isbn)) {
-            throw new DuplicateIsbnException(isbn);
-        }
-        Book book = new Book();
-        apply(book, request);
-        repository.save(book);
-        return toResponse(book);
+        return applyAndSave(new Book(), request);
     }
 
     @Transactional
     public BookResponse update(Long id, BookRequest request) {
-        Book book = repository.findById(id).orElseThrow();
-        String isbn = normalizeIsbn(request.isbn());
-        if (isbn != null && repository.existsByIsbnAndIdNot(isbn, id)) {
-            throw new DuplicateIsbnException(isbn);
-        }
-        apply(book, request);
-        repository.save(book);
-        return toResponse(book);
+        return applyAndSave(findBook(id), request);
     }
 
     @Transactional
     public void delete(Long id) {
-        Book book = repository.findById(id).orElseThrow();
-        repository.delete(book);
+        repository.delete(findBook(id));
     }
 
-    private void apply(Book book, BookRequest request) {
+    private Book findBook(Long id) {
+        return repository.findById(id).orElseThrow();
+    }
+
+    /** Copies the request onto {@code book} and saves it, rejecting an ISBN used by any other book. */
+    private BookResponse applyAndSave(Book book, BookRequest request) {
+        String isbn = normalizeIsbn(request.isbn());
+        if (isbn != null && isIsbnTakenByAnotherBook(isbn, book.getId())) {
+            throw new DuplicateIsbnException(isbn);
+        }
         book.setTitle(request.title());
         book.setAuthor(request.author());
-        book.setIsbn(normalizeIsbn(request.isbn()));
+        book.setIsbn(isbn);
         book.setPublishedYear(request.publishedYear());
         book.setAvailable(Boolean.TRUE.equals(request.available()));
+        return BookResponse.from(repository.save(book));
+    }
+
+    private boolean isIsbnTakenByAnotherBook(String isbn, Long bookId) {
+        return bookId == null ? repository.existsByIsbn(isbn) : repository.existsByIsbnAndIdNot(isbn, bookId);
     }
 
     private static String normalizeIsbn(String isbn) {
         return isbn == null || isbn.isBlank() ? null : isbn.strip();
-    }
-
-    private BookResponse toResponse(Book book) {
-        return new BookResponse(
-                book.getId(),
-                book.getTitle(),
-                book.getAuthor(),
-                book.getIsbn(),
-                book.getPublishedYear(),
-                book.isAvailable()
-        );
     }
 }
